@@ -67,7 +67,27 @@ done
 # also: su - <user>  with every password you hold
 ```
 
-## 9. Flags
+## 9. Known-vulnerable package versions  ← run on the TARGET, every box
+Landing both the foothold *and* root on Cohort came down to two deliberately out-of-date packages. Inventory installed versions and diff them against CVEs — this is a **default** step, not an exotic one.
+```bash
+# Debian/Ubuntu: full inventory (RUN THIS ON THE TARGET, not your Kali box!)
+dpkg-query -W -f='${Package} ${Version}\n' 2>/dev/null | sort
+# RHEL/Fedora equivalent
+rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' 2>/dev/null | sort
+
+# fast triage — the root-privileged surface worth version-diffing:
+dpkg-query -W -f='${Package} ${Version}\n' 2>/dev/null | grep -iE \
+ 'sudo|polkit|policykit|pkexec|snapd|needrestart|open-vm|vmtools|packagekit|dbus|accountsservice|util-linux|^login|^passwd|glibc|^libc6|sysmon|sysinternals'
+uname -r; dpkg -l 'linux-image*' 2>/dev/null | grep '^ii'   # kernel → kernel-LPE check
+```
+Reading the results:
+- **Compare each version to the distro's fixed version, not upstream.** e.g. noble PackageKit fix = `1.2.8-2ubuntu1.5`; anything below is CVE-2026-41651.
+- **Build-date vs CVE-disclosure-date.** A CVE disclosed *after* the box image was built (see the `uname -a` build date) is almost certainly unpatched. One from well before is probably fixed — don't chase it.
+- **A pinned odd version is a neon sign.** The box author froze marimo at exactly 0.20.4 and shipped an out-of-date PackageKit on purpose. If one package is conspicuously behind everything else, that's the intended path.
+- **Root-running daemon + known LPE = your privesc.** `packagekit` (out of date) → **CVE-2026-41651 Pack2TheRoot**, local root via a D-Bus TOCTOU, no creds. `marimo 0.20.4` → CVE-2026-39987 pre-auth WS RCE (foothold).
+- **Don't confuse a deliberately-installed root daemon with a vuln.** Sysmon-for-Linux/sysinternalsEBPF here was flavor/EDR with no public LPE — verify an advisory exists before committing.
+
+## 10. Flags
 ```bash
 cat /home/*/user.txt 2>/dev/null; cat /root/root.txt 2>/dev/null
 ```
@@ -78,3 +98,4 @@ cat /home/*/user.txt 2>/dev/null; cat /root/root.txt 2>/dev/null
 2. **`find -writable` follows symlinks** → `-> /dev/null` masked units look writable but aren't a vector. Confirm with `ls -la`.
 3. **Don't rabbit-hole.** Obfuscated blobs, unreadable audit logs, empty apps = likely decoys. Exhaust the cheap basics (passwd, sudo -l, configs, reuse) first.
 4. **The target user's cred lives where they're provisioned.** Not in LDAP/GLPI? → local file or password reuse from a service/app config.
+5. **Version-diff installed packages every time (§9).** Run `dpkg-query -W` on the *target* (not your attack box — easy to mix up). Both the Cohort foothold (marimo 0.20.4 → CVE-2026-39987) and root (PackageKit < 1.2.8-2ubuntu1.5 → CVE-2026-41651 Pack2TheRoot) were pinned-vulnerable versions. A package conspicuously behind the rest, especially a root-running daemon, is usually the intended path — but confirm a public LPE exists before committing (Sysmon-for-Linux was a red-herring EDR here).
